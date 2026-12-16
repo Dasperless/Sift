@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Sift runtime SQLite files
+sift.db
+sift.db-wal
+sift.db-shm
+*.db-journal
+
+# OS / Editor
+.DS_Store
+.env

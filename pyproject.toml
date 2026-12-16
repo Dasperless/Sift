@@ -1,0 +1,25 @@
+[project]
+name = "sift"
+version = "0.1.0"
+description = "Kev-powered semantic routing engine with confidence gating and human-in-the-loop review"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2.0",
+    "httpx",
+    "pyyaml",
+    "aiosqlite",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "respx",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]

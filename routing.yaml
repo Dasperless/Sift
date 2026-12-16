@@ -1,0 +1,41 @@
+kev:
+  base_url: "http://localhost:8080"
+  api_key: null
+  timeout_seconds: 30.0
+
+gating:
+  min_confidence: 0.75
+  min_margin: 0.15
+  fallback_action: "queue:needs_review"
+
+instructions: >-
+  Classify the incoming customer support ticket into the single most appropriate
+  routing category based on the primary issue described by the user.
+
+categories:
+  - key: "billing"
+    description: "Invoices, subscription charges, refunds, payment failures, or plan upgrades."
+    action: "webhook:billing-team"
+    min_confidence: 0.85
+  - key: "technical_bug"
+    description: "Software defects, crashes, API errors, unexpected behavior, or broken workflows."
+    action: "webhook:engineering-triage"
+    min_confidence: null
+  - key: "account_access"
+    description: "Login issues, password resets, SSO/MFA problems, locked accounts, or permission errors."
+    action: "webhook:identity-support"
+    min_confidence: null
+  - key: "feature_request"
+    description: "Requests for new capabilities, enhancements, integrations, or UX improvements."
+    action: "webhook:product-feedback"
+    min_confidence: null
+
+urgency:
+  enabled: true
+  instructions: "Determine whether this ticket requires urgent attention (e.g., outage, security incident, or blocked production workflow)."
+  threshold: 0.7
+
+worker:
+  batch_size: 8
+  poll_interval_seconds: 1.0
+  max_concurrency: 4
