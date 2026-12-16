@@ -1,0 +1,1787 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sift Studio — Confidence-Gated Routing</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    body {
+      background-color: #09090b;
+      color: #f4f4f5;
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    }
+
+    /* Subtle dark scrollbars */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #09090b;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #27272a;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3f3f46;
+    }
+
+    /* Custom dark range sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 9999px;
+      background: #27272a;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #6366f1;
+      border: 2px solid #e0e7ff;
+      margin-top: -5px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    input[type="range"]:hover::-webkit-slider-thumb {
+      background: #818cf8;
+      transform: scale(1.1);
+    }
+    input[type="range"]:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    input[type="range"]::-moz-range-track {
+      height: 6px;
+      border-radius: 9999px;
+      background: #27272a;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #6366f1;
+      border: 2px solid #e0e7ff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    }
+
+    .prob-bar-fill {
+      transition: width 550ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes toastIn {
+      from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.98);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+    .toast-enter {
+      animation: toastIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+
+  <!-- Top Navigation Header -->
+  <header class="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur-md">
+    <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
+      <!-- Brand + Status -->
+      <div class="flex items-center gap-3.5">
+        <div class="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-400 shadow-inner">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base font-semibold tracking-tight text-zinc-100">Sift Studio</h1>
+            <span class="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-zinc-400">Router</span>
+          </div>
+          <div id="connection-status" class="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
+            <span id="status-dot" class="h-2 w-2 rounded-full bg-zinc-500"></span>
+            <span id="status-text">Connecting...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex items-center gap-1 rounded-lg border border-zinc-800/90 bg-zinc-900/80 p-1" role="tablist" aria-label="Sift Studio Navigation">
+        <button
+          id="tab-btn-config"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          data-tab="config"
+          class="tab-btn flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+        >
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span>Config Editor</span>
+        </button>
+
+        <button
+          id="tab-btn-simulator"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          data-tab="simulator"
+          class="tab-btn flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+        >
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          <span>Test &amp; Simulator</span>
+        </button>
+
+        <button
+          id="tab-btn-reviews"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          data-tab="reviews"
+          class="tab-btn flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+        >
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+          <span>Review Queue</span>
+          <span
+            id="nav-review-badge"
+            class="ml-0.5 inline-flex min-w-[20px] items-center justify-center rounded-full bg-zinc-800 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-300"
+          >0</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+
+    <!-- ==================== TAB 1: CONFIG EDITOR ==================== -->
+    <section id="panel-config" class="tab-panel space-y-6">
+      <!-- Action Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-5 py-3.5">
+        <div>
+          <h2 class="text-sm font-semibold text-zinc-100">Routing Configuration</h2>
+          <p class="text-xs text-zinc-400">Edits are validated and persisted directly to <code class="font-mono text-zinc-300">routing.yaml</code>.</p>
+        </div>
+        <div class="flex items-center gap-2.5">
+          <span id="dirty-indicator" class="hidden items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300">
+            <span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span>
+            Unsaved changes
+          </span>
+          <button
+            id="btn-reload-config"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-800/70 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 hover:text-zinc-100"
+          >
+            Reload
+          </button>
+          <button
+            id="btn-save-config"
+            type="button"
+            class="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <svg id="save-spinner" class="hidden h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+            </svg>
+            <span>Save Configuration</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Validation Error Banner -->
+      <div id="config-error-banner" class="hidden rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="font-semibold text-rose-300">Configuration Validation Failed</p>
+            <p id="config-error-text" class="mt-1 font-mono text-xs text-rose-200/90 whitespace-pre-wrap"></p>
+          </div>
+          <button type="button" id="btn-close-config-error" class="text-rose-300 hover:text-rose-100">&times;</button>
+        </div>
+      </div>
+
+      <!-- Top Row: Kev Endpoint + Global Gating -->
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <!-- Kev Endpoint Card -->
+        <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-5">
+          <div class="mb-4 flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-zinc-100">Kev Inference Endpoint</h3>
+              <p class="text-xs text-zinc-400">Upstream classification service connection settings.</p>
+            </div>
+            <span class="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">kev</span>
+          </div>
+
+          <div class="space-y-4">
+            <div>
+              <label for="cfg-kev-base-url" class="mb-1.5 block text-xs font-medium text-zinc-300">Base URL</label>
+              <input
+                id="cfg-kev-base-url"
+                type="url"
+                placeholder="http://localhost:8080"
+                class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div class="sm:col-span-2">
+                <label for="cfg-kev-api-key" class="mb-1.5 block text-xs font-medium text-zinc-300">
+                  API Key <span class="font-normal text-zinc-500">(optional)</span>
+                </label>
+                <div class="relative">
+                  <input
+                    id="cfg-kev-api-key"
+                    type="password"
+                    autocomplete="off"
+                    placeholder="Leave blank for none"
+                    class="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-2 pl-3 pr-14 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  />
+                  <button
+                    id="btn-toggle-api-key"
+                    type="button"
+                    class="absolute inset-y-0 right-2 my-auto h-6 rounded px-2 text-[11px] font-medium text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                  >Show</button>
+                </div>
+              </div>
+
+              <div>
+                <label for="cfg-kev-timeout" class="mb-1.5 block text-xs font-medium text-zinc-300">Timeout (s)</label>
+                <input
+                  id="cfg-kev-timeout"
+                  type="number"
+                  min="1"
+                  max="600"
+                  step="0.5"
+                  class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Global Gating Card -->
+        <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-5">
+          <div class="mb-4 flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-zinc-100">Global Confidence Gating</h3>
+              <p class="text-xs text-zinc-400">Thresholds required to auto-route instead of queuing for review.</p>
+            </div>
+            <span class="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">gating</span>
+          </div>
+
+          <div class="space-y-4">
+            <!-- min_confidence -->
+            <div>
+              <div class="mb-1.5 flex items-center justify-between">
+                <label for="cfg-gating-min-conf" class="text-xs font-medium text-zinc-300">Minimum Confidence</label>
+                <span id="readout-min-conf" class="rounded bg-indigo-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-300">0.75</span>
+              </div>
+              <input id="cfg-gating-min-conf" type="range" min="0" max="1" step="0.01" value="0.75" class="w-full" />
+              <div class="mt-0.5 flex justify-between font-mono text-[10px] text-zinc-500">
+                <span>0.00</span>
+                <span>0.50</span>
+                <span>1.00</span>
+              </div>
+            </div>
+
+            <!-- min_margin -->
+            <div>
+              <div class="mb-1.5 flex items-center justify-between">
+                <label for="cfg-gating-min-margin" class="text-xs font-medium text-zinc-300">Minimum Top-2 Margin</label>
+                <span id="readout-min-margin" class="rounded bg-indigo-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-300">0.15</span>
+              </div>
+              <input id="cfg-gating-min-margin" type="range" min="0" max="1" step="0.01" value="0.15" class="w-full" />
+              <div class="mt-0.5 flex justify-between font-mono text-[10px] text-zinc-500">
+                <span>0.00</span>
+                <span>0.50</span>
+                <span>1.00</span>
+              </div>
+            </div>
+
+            <!-- fallback_action -->
+            <div>
+              <label for="cfg-gating-fallback" class="mb-1.5 block text-xs font-medium text-zinc-300">Fallback Action</label>
+              <input
+                id="cfg-gating-fallback"
+                type="text"
+                placeholder="queue:needs_review"
+                class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Classification Instructions -->
+      <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-5">
+        <div class="mb-3 flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-100">Classification Instructions</h3>
+            <p class="text-xs text-zinc-400">System prompt guidance sent with every classification request.</p>
+          </div>
+          <span class="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400">instructions</span>
+        </div>
+        <textarea
+          id="cfg-instructions"
+          rows="3"
+          placeholder="Classify the incoming support ticket into the single best matching category..."
+          class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+        ></textarea>
+      </div>
+
+      <!-- Categories Editor -->
+      <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-5">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <div>
+              <h3 class="text-sm font-semibold text-zinc-100">Routing Categories</h3>
+              <p class="text-xs text-zinc-400">Define target labels, dispatch actions, and optional per-category confidence overrides.</p>
+            </div>
+            <span id="categories-count-badge" class="rounded-full border border-zinc-700 bg-zinc-800 px-2 py-0.5 font-mono text-xs text-zinc-300">0</span>
+          </div>
+          <button
+            id="btn-add-category"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-300 transition hover:bg-indigo-500/25"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            Add Category
+          </button>
+        </div>
+
+        <div id="categories-list" class="space-y-3"></div>
+      </div>
+
+      <!-- Urgency Detection -->
+      <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-5">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-100">Urgency Detection</h3>
+            <p class="text-xs text-zinc-400">Secondary classifier pass to flag high-priority or time-sensitive messages.</p>
+          </div>
+          <label class="inline-flex cursor-pointer items-center gap-2.5">
+            <span id="urgency-toggle-label" class="text-xs font-medium text-zinc-300">Enabled</span>
+            <input id="cfg-urgency-enabled" type="checkbox" class="peer sr-only" />
+            <div class="relative h-6 w-11 rounded-full bg-zinc-700 transition peer-checked:bg-indigo-600 peer-focus:ring-2 peer-focus:ring-indigo-500/50 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all after:content-[''] peer-checked:after:translate-x-5"></div>
+          </label>
+        </div>
+
+        <div id="urgency-fields" class="grid grid-cols-1 gap-5 lg:grid-cols-3 transition-opacity">
+          <div>
+            <div class="mb-1.5 flex items-center justify-between">
+              <label for="cfg-urgency-threshold" class="text-xs font-medium text-zinc-300">Urgency Threshold</label>
+              <span id="readout-urgency-threshold" class="rounded bg-rose-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-rose-300">0.70</span>
+            </div>
+            <input id="cfg-urgency-threshold" type="range" min="0" max="1" step="0.01" value="0.70" class="w-full" />
+            <div class="mt-0.5 flex justify-between font-mono text-[10px] text-zinc-500">
+              <span>0.00</span>
+              <span>0.50</span>
+              <span>1.00</span>
+            </div>
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="cfg-urgency-instructions" class="mb-1.5 block text-xs font-medium text-zinc-300">Urgency Instructions</label>
+            <textarea
+              id="cfg-urgency-instructions"
+              rows="2"
+              placeholder="Determine whether this message describes an urgent outage, security incident, or immediate blocker..."
+              class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            ></textarea>
+          </div>
+        </div>
+      </div>
+
+      <!-- Collapsible Worker Runtime Settings -->
+      <details class="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-4">
+        <summary class="cursor-pointer select-none text-xs font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200">
+          Advanced: Background Worker Settings
+        </summary>
+        <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <label for="cfg-worker-batch-size" class="mb-1.5 block text-xs font-medium text-zinc-300">Batch Size</label>
+            <input id="cfg-worker-batch-size" type="number" min="1" step="1" class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none" />
+          </div>
+          <div>
+            <label for="cfg-worker-poll-interval" class="mb-1.5 block text-xs font-medium text-zinc-300">Poll Interval (s)</label>
+            <input id="cfg-worker-poll-interval" type="number" min="0.1" step="0.1" class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none" />
+          </div>
+          <div>
+            <label for="cfg-worker-max-concurrency" class="mb-1.5 block text-xs font-medium text-zinc-300">Max Concurrency</label>
+            <input id="cfg-worker-max-concurrency" type="number" min="1" step="1" class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none" />
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- ==================== TAB 2: TEST & SIMULATOR ==================== -->
+    <section id="panel-simulator" class="tab-panel hidden space-y-6">
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <!-- Input Column -->
+        <div class="space-y-4 lg:col-span-5">
+          <div class="rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-5">
+            <div class="mb-3 flex items-center justify-between">
+              <h2 class="text-sm font-semibold text-zinc-100">Simulate Incoming Message</h2>
+              <span class="font-mono text-[11px] text-zinc-500">POST /api/simulate</span>
+            </div>
+
+            <!-- Sample Quick-Fill Buttons -->
+            <div class="mb-3">
+              <p class="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">Sample Tickets</p>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" data-sample="billing" class="sample-btn rounded-md border border-zinc-700/80 bg-zinc-800/70 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-zinc-100">
+                  Billing
+                </button>
+                <button type="button" data-sample="technical_bug" class="sample-btn rounded-md border border-zinc-700/80 bg-zinc-800/70 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-zinc-100">
+                  Technical Bug
+                </button>
+                <button type="button" data-sample="ambiguous" class="sample-btn rounded-md border border-zinc-700/80 bg-zinc-800/70 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:bg-zinc-800 hover:text-zinc-100">
+                  Ambiguous
+                </button>
+                <button type="button" data-sample="urgent" class="sample-btn rounded-md border border-zinc-700/80 bg-zinc-800/70 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-rose-500/50 hover:bg-zinc-800 hover:text-rose-200">
+                  Urgent Outage
+                </button>
+              </div>
+            </div>
+
+            <!-- Message Textarea -->
+            <div class="mb-4">
+              <label for="sim-text" class="sr-only">Message text</label>
+              <textarea
+                id="sim-text"
+                rows="6"
+                placeholder="Paste a customer ticket, email, or webhook payload to test confidence gating..."
+                class="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              ></textarea>
+              <div class="mt-1 flex items-center justify-between text-[11px] text-zinc-500">
+                <span>Tip: Press <kbd class="rounded border border-zinc-700 bg-zinc-800 px-1 py-0.5 font-mono text-[10px] text-zinc-300">Ctrl</kbd>+<kbd class="rounded border border-zinc-700 bg-zinc-800 px-1 py-0.5 font-mono text-[10px] text-zinc-300">Enter</kbd> to run</span>
+                <span id="sim-char-count" class="font-mono">0 chars</span>
+              </div>
+            </div>
+
+            <!-- Mode Toggle: Live Kev vs Offline Mock -->
+            <div class="mb-4 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
+              <div class="mb-2 flex items-center justify-between">
+                <span class="text-xs font-medium text-zinc-300">Inference Mode</span>
+                <span id="sim-mode-hint" class="font-mono text-[11px] text-zinc-500">mock: false</span>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 rounded-lg bg-zinc-900 p-1">
+                <button
+                  id="btn-mode-live"
+                  type="button"
+                  class="rounded-md px-3 py-1.5 text-xs font-semibold transition"
+                >
+                  Live Kev
+                </button>
+                <button
+                  id="btn-mode-mock"
+                  type="button"
+                  class="rounded-md px-3 py-1.5 text-xs font-semibold transition"
+                >
+                  Offline Mock
+                </button>
+              </div>
+            </div>
+
+            <!-- 502 / Upstream Unreachable Helper Banner -->
+            <div id="sim-502-banner" class="mb-4 hidden rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+              <div class="flex items-start gap-2.5">
+                <svg class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                  <line x1="12" y1="9" x2="12" y2="13"></line>
+                  <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                <div class="flex-1">
+                  <p class="font-semibold text-amber-300">Live Kev endpoint unreachable (502)</p>
+                  <p id="sim-502-detail" class="mt-0.5 text-amber-200/80">Could not reach the configured Kev server. You can test your gating rules locally using Offline Mock mode.</p>
+                  <button
+                    id="btn-switch-to-mock"
+                    type="button"
+                    class="mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/40 transition hover:bg-amber-500/30"
+                  >
+                    Switch to Offline Mock &amp; Re-run
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex flex-col gap-2 sm:flex-row">
+              <button
+                id="btn-run-sim"
+                type="button"
+                class="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <svg id="sim-spinner" class="hidden h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                </svg>
+                <span>Run Simulation</span>
+              </button>
+
+              <button
+                id="btn-enqueue-live"
+                type="button"
+                title="Submit this message to the live background worker queue (POST /api/ingest)"
+                class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <svg class="h-3.5 w-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="22" y1="2" x2="11" y2="13"></line>
+                  <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                </svg>
+                <span>Enqueue to Live Queue</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Results Column -->
+        <div class="lg:col-span-7">
+          <div class="h-full rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-5">
+            <!-- Empty State -->
+            <div id="sim-empty-state" class="flex h-full min-h-[340px] flex-col items-center justify-center text-center">
+              <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-500">
+                <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                </svg>
+              </div>
+              <h3 class="text-sm font-semibold text-zinc-200">No simulation run yet</h3>
+              <p class="mt-1 max-w-xs text-xs text-zinc-500">Pick a sample ticket or enter custom text on the left, then click <span class="text-zinc-300">Run Simulation</span> to inspect gating thresholds and probability scores.</p>
+            </div>
+
+            <!-- Results Content -->
+            <div id="sim-results" class="hidden space-y-5">
+              <!-- Gate Status Header -->
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+                <div class="flex items-center gap-2.5">
+                  <span id="res-status-badge" class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"></span>
+                  <span id="res-urgency-badge" class="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"></span>
+                </div>
+                <span id="res-mode-pill" class="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 font-mono text-[11px] text-zinc-400"></span>
+              </div>
+
+              <!-- Key Metrics Grid -->
+              <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div class="rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-3">
+                  <p class="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Top Category</p>
+                  <p id="res-category" class="mt-1 truncate font-mono text-sm font-semibold text-zinc-100">—</p>
+                </div>
+
+                <div class="rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-3">
+                  <p class="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Confidence</p>
+                  <p id="res-confidence" class="mt-1 font-mono text-sm font-semibold text-zinc-100">—</p>
+                  <p id="res-req-confidence" class="mt-0.5 font-mono text-[11px] text-zinc-500">req: —</p>
+                </div>
+
+                <div class="rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-3">
+                  <p class="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Margin</p>
+                  <p id="res-margin" class="mt-1 font-mono text-sm font-semibold text-zinc-100">—</p>
+                  <p id="res-min-margin" class="mt-0.5 font-mono text-[11px] text-zinc-500">min: —</p>
+                </div>
+
+                <div class="rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-3">
+                  <p class="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Action</p>
+                  <p id="res-action" class="mt-1 truncate font-mono text-xs font-semibold text-indigo-300" title="">—</p>
+                </div>
+              </div>
+
+              <!-- Reason Callout -->
+              <div class="rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3.5 py-2.5">
+                <p class="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Gate Decision Reason</p>
+                <p id="res-reason" class="mt-1 text-xs leading-relaxed text-zinc-300">—</p>
+              </div>
+
+              <!-- Probability Distribution Bars -->
+              <div>
+                <div class="mb-2.5 flex items-center justify-between">
+                  <h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Category Probabilities</h3>
+                  <span class="font-mono text-[11px] text-zinc-500">Sorted descending</span>
+                </div>
+                <div id="res-probabilities" class="space-y-2.5"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: REVIEW QUEUE ==================== -->
+    <section id="panel-reviews" class="tab-panel hidden space-y-5">
+      <!-- Toolbar -->
+      <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-5 py-3.5">
+        <div class="flex items-center gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm font-semibold text-zinc-100">Human Review Queue</h2>
+              <span id="reviews-count-pill" class="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">0 pending</span>
+            </div>
+            <p class="text-xs text-zinc-400">Low-confidence or ambiguous items gated to <code class="font-mono text-zinc-300">needs_review</code>. Label them to build fine-tuning data.</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2.5">
+          <button
+            id="btn-refresh-reviews"
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-zinc-800/70 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 hover:text-white"
+          >
+            <svg id="refresh-reviews-icon" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+            <span>Refresh</span>
+          </button>
+
+          <a
+            id="btn-export-jsonl"
+            href="/api/reviews/export.jsonl"
+            download="sift-reviews.jsonl"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Export Fine-Tuning JSONL</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Review Queue Cards Container -->
+      <div id="reviews-list" class="space-y-4"></div>
+    </section>
+  </main>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="pointer-events-none fixed bottom-5 right-5 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // -------------------- State --------------------
+      const state = {
+        activeTab: 'config',
+        config: null,
+        dirty: false,
+        simMock: false,
+        reviews: [],
+        reviewsCount: 0,
+        loadingReviews: false,
+      };
+
+      const SAMPLE_TICKETS = {
+        billing:
+          'Hi team, our credit card was charged twice for invoice #INV-4821 ($299.00) this morning. Can you please refund the duplicate charge and send an updated PDF receipt for accounting?',
+        technical_bug:
+          'After upgrading to SDK v2.4.1, calling client.stream() throws a TypeError: Cannot read properties of undefined (reading "headers") on Node 22. Attached stack trace reproduces 100% of the time.',
+        ambiguous:
+          'Hey, we were looking at changing our setup next quarter and also noticed something odd on the dashboard yesterday. Could someone reach out so we can go over our options?',
+        urgent:
+          'URGENT: Production webhook delivery has completely stopped for all EU customers since 14:05 UTC. Every request is returning HTTP 503 and checkout is blocked. Please escalate immediately!',
+      };
+
+      // -------------------- Utilities --------------------
+      function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function fmtPct(val) {
+        if (typeof val !== 'number' || Number.isNaN(val)) return '—';
+        return (val * 100).toFixed(1) + '%';
+      }
+
+      function fmtNum(val) {
+        if (typeof val !== 'number' || Number.isNaN(val)) return '0.00';
+        return val.toFixed(2);
+      }
+
+      function fmtTimestamp(iso) {
+        if (!iso) return 'Just now';
+        try {
+          const d = new Date(iso);
+          if (Number.isNaN(d.getTime())) return String(iso);
+          return d.toLocaleString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+        } catch {
+          return String(iso);
+        }
+      }
+
+      function formatFastApiError(payload, fallback) {
+        if (!payload) return fallback;
+        if (typeof payload === 'string') return payload;
+        if (typeof payload.detail === 'string') return payload.detail;
+        if (Array.isArray(payload.detail)) {
+          return payload.detail
+            .map((err) => {
+              const loc = Array.isArray(err.loc) ? err.loc.join('.') : '';
+              return loc ? `${loc}: ${err.msg}` : err.msg || JSON.stringify(err);
+            })
+            .join('\n');
+        }
+        return fallback;
+      }
+
+      // -------------------- Toasts --------------------
+      function showToast(message, type = 'info', duration = 3800) {
+        const container = document.getElementById('toast-container');
+        const styles = {
+          success: 'border-emerald-500/40 bg-zinc-900/95 text-emerald-200',
+          error: 'border-rose-500/40 bg-zinc-900/95 text-rose-200',
+          warning: 'border-amber-500/40 bg-zinc-900/95 text-amber-200',
+          info: 'border-indigo-500/40 bg-zinc-900/95 text-zinc-100',
+        };
+        const dotColors = {
+          success: 'bg-emerald-400',
+          error: 'bg-rose-400',
+          warning: 'bg-amber-400',
+          info: 'bg-indigo-400',
+        };
+
+        const el = document.createElement('div');
+        el.className = `toast-enter pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs shadow-xl backdrop-blur-md ${styles[type] || styles.info}`;
+        el.innerHTML = `
+          <span class="mt-1 h-2 w-2 shrink-0 rounded-full ${dotColors[type] || dotColors.info}"></span>
+          <span class="flex-1 leading-relaxed whitespace-pre-wrap">${escapeHtml(message)}</span>
+          <button type="button" class="ml-1 text-zinc-400 hover:text-zinc-100 leading-none text-sm" aria-label="Dismiss">&times;</button>
+        `;
+        const closeBtn = el.querySelector('button');
+        const remove = () => {
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(6px)';
+          el.style.transition = 'opacity 150ms ease, transform 150ms ease';
+          setTimeout(() => el.remove(), 160);
+        };
+        closeBtn.addEventListener('click', remove);
+        container.appendChild(el);
+        if (duration > 0) setTimeout(remove, duration);
+      }
+
+      // -------------------- Connection Status & Tabs --------------------
+      function setConnectionStatus(status, text) {
+        const dot = document.getElementById('status-dot');
+        const label = document.getElementById('status-text');
+        const colorMap = {
+          ok: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]',
+          warn: 'bg-amber-400',
+          error: 'bg-rose-500',
+          loading: 'bg-zinc-500 animate-pulse',
+        };
+        dot.className = `h-2 w-2 rounded-full ${colorMap[status] || colorMap.loading}`;
+        label.textContent = text;
+      }
+
+      function setDirty(isDirty) {
+        state.dirty = isDirty;
+        const badge = document.getElementById('dirty-indicator');
+        if (isDirty) {
+          badge.classList.remove('hidden');
+          badge.classList.add('inline-flex');
+        } else {
+          badge.classList.add('hidden');
+          badge.classList.remove('inline-flex');
+        }
+      }
+
+      function switchTab(tabName) {
+        state.activeTab = tabName;
+        document.querySelectorAll('.tab-btn').forEach((btn) => {
+          const active = btn.dataset.tab === tabName;
+          btn.setAttribute('aria-selected', String(active));
+          if (active) {
+            btn.classList.add('bg-zinc-800', 'text-zinc-100', 'shadow-sm');
+            btn.classList.remove('text-zinc-400', 'hover:text-zinc-200');
+          } else {
+            btn.classList.remove('bg-zinc-800', 'text-zinc-100', 'shadow-sm');
+            btn.classList.add('text-zinc-400', 'hover:text-zinc-200');
+          }
+        });
+
+        document.querySelectorAll('.tab-panel').forEach((panel) => {
+          panel.classList.toggle('hidden', panel.id !== `panel-${tabName}`);
+        });
+
+        if (tabName === 'reviews') {
+          loadReviews(false);
+        }
+      }
+
+      // -------------------- Config Editor --------------------
+      function ensureConfigShape(raw) {
+        return {
+          kev: {
+            base_url: raw?.kev?.base_url ?? 'http://localhost:8080',
+            api_key: raw?.kev?.api_key ?? null,
+            timeout_seconds: raw?.kev?.timeout_seconds ?? 30.0,
+          },
+          gating: {
+            min_confidence: raw?.gating?.min_confidence ?? 0.75,
+            min_margin: raw?.gating?.min_margin ?? 0.15,
+            fallback_action: raw?.gating?.fallback_action ?? 'queue:needs_review',
+          },
+          instructions: raw?.instructions ?? '',
+          categories: Array.isArray(raw?.categories)
+            ? raw.categories.map((c) => ({
+                key: c?.key ?? '',
+                description: c?.description ?? '',
+                action: c?.action ?? '',
+                min_confidence:
+                  c?.min_confidence === null || c?.min_confidence === undefined || c?.min_confidence === ''
+                    ? null
+                    : Number(c.min_confidence),
+              }))
+            : [],
+          urgency: {
+            enabled: Boolean(raw?.urgency?.enabled ?? true),
+            instructions: raw?.urgency?.instructions ?? '',
+            threshold: raw?.urgency?.threshold ?? 0.7,
+          },
+          worker: {
+            batch_size: raw?.worker?.batch_size ?? 8,
+            poll_interval_seconds: raw?.worker?.poll_interval_seconds ?? 1.0,
+            max_concurrency: raw?.worker?.max_concurrency ?? 4,
+          },
+        };
+      }
+
+      function renderConfigForm() {
+        const cfg = state.config;
+        if (!cfg) return;
+
+        document.getElementById('cfg-kev-base-url').value = cfg.kev.base_url || '';
+        document.getElementById('cfg-kev-api-key').value = cfg.kev.api_key || '';
+        document.getElementById('cfg-kev-timeout').value = cfg.kev.timeout_seconds;
+
+        document.getElementById('cfg-gating-min-conf').value = cfg.gating.min_confidence;
+        document.getElementById('readout-min-conf').textContent = fmtNum(Number(cfg.gating.min_confidence));
+
+        document.getElementById('cfg-gating-min-margin').value = cfg.gating.min_margin;
+        document.getElementById('readout-min-margin').textContent = fmtNum(Number(cfg.gating.min_margin));
+
+        document.getElementById('cfg-gating-fallback').value = cfg.gating.fallback_action || '';
+        document.getElementById('cfg-instructions').value = cfg.instructions || '';
+
+        document.getElementById('cfg-urgency-enabled').checked = Boolean(cfg.urgency.enabled);
+        document.getElementById('cfg-urgency-threshold').value = cfg.urgency.threshold;
+        document.getElementById('readout-urgency-threshold').textContent = fmtNum(Number(cfg.urgency.threshold));
+        document.getElementById('cfg-urgency-instructions').value = cfg.urgency.instructions || '';
+        updateUrgencyEnabledUI();
+
+        document.getElementById('cfg-worker-batch-size').value = cfg.worker.batch_size;
+        document.getElementById('cfg-worker-poll-interval').value = cfg.worker.poll_interval_seconds;
+        document.getElementById('cfg-worker-max-concurrency').value = cfg.worker.max_concurrency;
+
+        renderCategoriesList();
+      }
+
+      function updateUrgencyEnabledUI() {
+        const enabled = document.getElementById('cfg-urgency-enabled').checked;
+        document.getElementById('urgency-toggle-label').textContent = enabled ? 'Enabled' : 'Disabled';
+        const fields = document.getElementById('urgency-fields');
+        fields.classList.toggle('opacity-50', !enabled);
+        document.getElementById('cfg-urgency-threshold').disabled = !enabled;
+        document.getElementById('cfg-urgency-instructions').disabled = !enabled;
+      }
+
+      function renderCategoriesList() {
+        const list = document.getElementById('categories-list');
+        const cats = state.config ? state.config.categories : [];
+        document.getElementById('categories-count-badge').textContent = String(cats.length);
+
+        if (cats.length === 0) {
+          list.innerHTML = `
+            <div class="rounded-lg border border-dashed border-zinc-800 bg-zinc-950/40 px-4 py-8 text-center">
+              <p class="text-xs text-zinc-400">No categories configured yet.</p>
+              <p class="mt-1 text-[11px] text-zinc-500">Click <span class="text-indigo-300">Add Category</span> to define your first routing target.</p>
+            </div>
+          `;
+          return;
+        }
+
+        const globalConf = fmtNum(Number(state.config?.gating?.min_confidence ?? 0.75));
+
+        list.innerHTML = cats
+          .map((cat, idx) => {
+            const confVal =
+              cat.min_confidence === null || cat.min_confidence === undefined || Number.isNaN(cat.min_confidence)
+                ? ''
+                : String(cat.min_confidence);
+            return `
+              <div class="category-row rounded-lg border border-zinc-800/90 bg-zinc-950/70 p-3.5 transition hover:border-zinc-700/80" data-index="${idx}">
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-start">
+                  <!-- Reorder Controls -->
+                  <div class="flex flex-row items-center gap-1 sm:flex-col sm:pt-5">
+                    <button
+                      type="button"
+                      data-action="move-up"
+                      data-index="${idx}"
+                      ${idx === 0 ? 'disabled' : ''}
+                      title="Move up"
+                      class="flex h-6 w-6 items-center justify-center rounded border border-zinc-800 bg-zinc-900 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"></polyline></svg>
+                    </button>
+                    <button
+                      type="button"
+                      data-action="move-down"
+                      data-index="${idx}"
+                      ${idx === cats.length - 1 ? 'disabled' : ''}
+                      title="Move down"
+                      class="flex h-6 w-6 items-center justify-center rounded border border-zinc-800 bg-zinc-900 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
+                  </div>
+
+                  <!-- Inputs Grid -->
+                  <div class="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-12">
+                    <div class="sm:col-span-4">
+                      <label class="mb-1 block text-[11px] font-medium text-zinc-400">Category Key</label>
+                      <input
+                        type="text"
+                        data-field="key"
+                        data-index="${idx}"
+                        value="${escapeHtml(cat.key)}"
+                        placeholder="e.g. billing"
+                        class="cat-input w-full rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div class="sm:col-span-5">
+                      <label class="mb-1 block text-[11px] font-medium text-zinc-400">Action</label>
+                      <input
+                        type="text"
+                        data-field="action"
+                        data-index="${idx}"
+                        value="${escapeHtml(cat.action)}"
+                        placeholder="e.g. webhook:billing-team"
+                        class="cat-input w-full rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-indigo-300 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div class="sm:col-span-3">
+                      <label class="mb-1 block text-[11px] font-medium text-zinc-400">Min Conf Override</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        data-field="min_confidence"
+                        data-index="${idx}"
+                        value="${escapeHtml(confVal)}"
+                        placeholder="Inherit (${globalConf})"
+                        class="cat-input w-full rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div class="sm:col-span-12">
+                      <label class="mb-1 block text-[11px] font-medium text-zinc-400">Description</label>
+                      <input
+                        type="text"
+                        data-field="description"
+                        data-index="${idx}"
+                        value="${escapeHtml(cat.description)}"
+                        placeholder="Describe what messages belong in this category..."
+                        class="cat-input w-full rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <!-- Delete Button -->
+                  <div class="flex justify-end sm:pt-5">
+                    <button
+                      type="button"
+                      data-action="delete"
+                      data-index="${idx}"
+                      title="Delete category"
+                      class="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-800 bg-zinc-900 text-zinc-500 transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300"
+                    >
+                      <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="3 6 5 6 21 6"></polyline>
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                        <path d="M10 11v6"></path>
+                        <path d="M14 11v6"></path>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      function collectConfigFromForm() {
+        const apiKeyRaw = document.getElementById('cfg-kev-api-key').value.trim();
+        const timeoutVal = parseFloat(document.getElementById('cfg-kev-timeout').value);
+        const batchSize = parseInt(document.getElementById('cfg-worker-batch-size').value, 10);
+        const pollInterval = parseFloat(document.getElementById('cfg-worker-poll-interval').value);
+        const maxConcurrency = parseInt(document.getElementById('cfg-worker-max-concurrency').value, 10);
+
+        return {
+          kev: {
+            base_url: document.getElementById('cfg-kev-base-url').value.trim(),
+            api_key: apiKeyRaw === '' ? null : apiKeyRaw,
+            timeout_seconds: Number.isNaN(timeoutVal) ? 30.0 : timeoutVal,
+          },
+          gating: {
+            min_confidence: parseFloat(document.getElementById('cfg-gating-min-conf').value),
+            min_margin: parseFloat(document.getElementById('cfg-gating-min-margin').value),
+            fallback_action: document.getElementById('cfg-gating-fallback').value.trim(),
+          },
+          instructions: document.getElementById('cfg-instructions').value,
+          categories: (state.config?.categories || []).map((c) => ({
+            key: String(c.key || '').trim(),
+            description: String(c.description || '').trim(),
+            action: String(c.action || '').trim(),
+            min_confidence:
+              c.min_confidence === null || c.min_confidence === undefined || c.min_confidence === '' || Number.isNaN(Number(c.min_confidence))
+                ? null
+                : Number(c.min_confidence),
+          })),
+          urgency: {
+            enabled: document.getElementById('cfg-urgency-enabled').checked,
+            instructions: document.getElementById('cfg-urgency-instructions').value,
+            threshold: parseFloat(document.getElementById('cfg-urgency-threshold').value),
+          },
+          worker: {
+            batch_size: Number.isNaN(batchSize) ? 8 : batchSize,
+            poll_interval_seconds: Number.isNaN(pollInterval) ? 1.0 : pollInterval,
+            max_concurrency: Number.isNaN(maxConcurrency) ? 4 : maxConcurrency,
+          },
+        };
+      }
+
+      async function loadConfig(showFeedback = false) {
+        setConnectionStatus('loading', 'Loading config...');
+        try {
+          const res = await fetch('/api/config', { headers: { Accept: 'application/json' } });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const data = await res.json();
+          state.config = ensureConfigShape(data);
+          renderConfigForm();
+          setDirty(false);
+          document.getElementById('config-error-banner').classList.add('hidden');
+          const catCount = state.config.categories.length;
+          setConnectionStatus('ok', `Connected · ${catCount} ${catCount === 1 ? 'category' : 'categories'}`);
+          if (showFeedback) {
+            showToast('Configuration reloaded from server.', 'info');
+          }
+        } catch (err) {
+          setConnectionStatus('error', 'API unreachable');
+          showToast(`Failed to load configuration: ${err.message}`, 'error');
+        }
+      }
+
+      async function saveConfig() {
+        const btn = document.getElementById('btn-save-config');
+        const spinner = document.getElementById('save-spinner');
+        const errBanner = document.getElementById('config-error-banner');
+        const errText = document.getElementById('config-error-text');
+
+        btn.disabled = true;
+        spinner.classList.remove('hidden');
+        errBanner.classList.add('hidden');
+
+        try {
+          const payload = collectConfigFromForm();
+          const res = await fetch('/api/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(payload),
+          });
+
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            const msg = formatFastApiError(body, `Save failed with HTTP ${res.status}`);
+            errText.textContent = msg;
+            errBanner.classList.remove('hidden');
+            showToast(`Validation error (${res.status}). Check details above.`, 'error', 5000);
+            return;
+          }
+
+          state.config = ensureConfigShape(body);
+          renderConfigForm();
+          setDirty(false);
+          const catCount = state.config.categories.length;
+          setConnectionStatus('ok', `Connected · ${catCount} ${catCount === 1 ? 'category' : 'categories'}`);
+          showToast('Configuration saved to routing.yaml.', 'success');
+
+          // Refresh review queue buttons if reviews are already loaded
+          if (state.reviews.length > 0) {
+            renderReviewsList();
+          }
+        } catch (err) {
+          showToast(`Failed to save configuration: ${err.message}`, 'error');
+        } finally {
+          btn.disabled = false;
+          spinner.classList.add('hidden');
+        }
+      }
+
+      // -------------------- Simulator --------------------
+      function setSimMode(isMock) {
+        state.simMock = Boolean(isMock);
+        const btnLive = document.getElementById('btn-mode-live');
+        const btnMock = document.getElementById('btn-mode-mock');
+        const hint = document.getElementById('sim-mode-hint');
+
+        if (state.simMock) {
+          btnMock.className = 'rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition';
+          btnLive.className = 'rounded-md px-3 py-1.5 text-xs font-semibold text-zinc-400 transition hover:text-zinc-200';
+          hint.textContent = 'mock: true';
+          document.getElementById('sim-502-banner').classList.add('hidden');
+        } else {
+          btnLive.className = 'rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition';
+          btnMock.className = 'rounded-md px-3 py-1.5 text-xs font-semibold text-zinc-400 transition hover:text-zinc-200';
+          hint.textContent = 'mock: false';
+        }
+      }
+
+      async function runSimulation() {
+        const text = document.getElementById('sim-text').value.trim();
+        if (!text) {
+          showToast('Enter a message or pick a sample ticket first.', 'warning');
+          return;
+        }
+
+        const btn = document.getElementById('btn-run-sim');
+        const spinner = document.getElementById('sim-spinner');
+        const banner502 = document.getElementById('sim-502-banner');
+
+        btn.disabled = true;
+        spinner.classList.remove('hidden');
+        banner502.classList.add('hidden');
+
+        try {
+          const res = await fetch('/api/simulate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ text, mock: state.simMock }),
+          });
+
+          const body = await res.json().catch(() => null);
+
+          if (res.status === 502 && !state.simMock) {
+            const detail = formatFastApiError(body, 'Could not reach the configured Kev server.');
+            document.getElementById('sim-502-detail').textContent = detail;
+            banner502.classList.remove('hidden');
+            showToast('Live Kev returned 502. Switch to Offline Mock to test locally.', 'warning', 4500);
+            return;
+          }
+
+          if (!res.ok) {
+            const msg = formatFastApiError(body, `Simulation failed (HTTP ${res.status})`);
+            showToast(msg, 'error', 5000);
+            return;
+          }
+
+          renderSimulationResult(body, state.simMock);
+        } catch (err) {
+          showToast(`Simulation request failed: ${err.message}`, 'error');
+        } finally {
+          btn.disabled = false;
+          spinner.classList.add('hidden');
+        }
+      }
+
+      function renderSimulationResult(data, usedMock) {
+        document.getElementById('sim-empty-state').classList.add('hidden');
+        document.getElementById('sim-results').classList.remove('hidden');
+
+        const isRouted = data.status === 'routed';
+        const statusBadge = document.getElementById('res-status-badge');
+        if (isRouted) {
+          statusBadge.className =
+            'inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300';
+          statusBadge.innerHTML = `
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            <span>GATE PASS · routed</span>
+          `;
+        } else {
+          statusBadge.className =
+            'inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-300';
+          statusBadge.innerHTML = `
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+            <span>GATE FAIL · needs_review</span>
+          `;
+        }
+
+        const urgencyBadge = document.getElementById('res-urgency-badge');
+        if (data.is_urgent === true) {
+          urgencyBadge.className =
+            'inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-300';
+          urgencyBadge.textContent = 'URGENT';
+        } else if (data.is_urgent === false) {
+          urgencyBadge.className =
+            'inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800/80 px-2.5 py-1 text-xs font-medium text-zinc-300';
+          urgencyBadge.textContent = 'Normal Priority';
+        } else {
+          urgencyBadge.className =
+            'inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-500';
+          urgencyBadge.textContent = 'Urgency Off';
+        }
+
+        document.getElementById('res-mode-pill').textContent = usedMock ? 'Offline Mock' : 'Live Kev';
+        document.getElementById('res-category').textContent = data.category || '—';
+
+        const confPass = typeof data.confidence === 'number' && typeof data.required_confidence === 'number'
+          ? data.confidence >= data.required_confidence
+          : true;
+        const confEl = document.getElementById('res-confidence');
+        confEl.textContent = fmtPct(data.confidence);
+        confEl.className = `mt-1 font-mono text-sm font-semibold ${confPass ? 'text-emerald-300' : 'text-amber-300'}`;
+        document.getElementById('res-req-confidence').textContent = `req ≥ ${fmtPct(data.required_confidence)}`;
+
+        const marginPass = typeof data.margin === 'number' && typeof data.min_margin === 'number'
+          ? data.margin >= data.min_margin
+          : true;
+        const marginEl = document.getElementById('res-margin');
+        marginEl.textContent = fmtPct(data.margin);
+        marginEl.className = `mt-1 font-mono text-sm font-semibold ${marginPass ? 'text-emerald-300' : 'text-amber-300'}`;
+        document.getElementById('res-min-margin').textContent = `min ≥ ${fmtPct(data.min_margin)}`;
+
+        const actionEl = document.getElementById('res-action');
+        actionEl.textContent = data.action || '—';
+        actionEl.title = data.action || '';
+
+        document.getElementById('res-reason').textContent = data.reason || 'No reason provided.';
+
+        // Probabilities sorted descending
+        const probsContainer = document.getElementById('res-probabilities');
+        const entries = Object.entries(data.probabilities || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
+        const reqThresholdPct = typeof data.required_confidence === 'number' ? Math.max(0, Math.min(100, data.required_confidence * 100)) : null;
+
+        if (entries.length === 0) {
+          probsContainer.innerHTML = '<p class="text-xs text-zinc-500">No probability distribution returned.</p>';
+          return;
+        }
+
+        probsContainer.innerHTML = entries
+          .map(([catKey, prob], idx) => {
+            const pct = Math.max(0, Math.min(100, Number(prob) * 100));
+            const isTop = idx === 0;
+            const barColor = isTop
+              ? isRouted
+                ? 'bg-emerald-500'
+                : 'bg-amber-500'
+              : 'bg-indigo-500/70';
+
+            return `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs">
+                  <div class="flex items-center gap-2">
+                    <span class="font-mono ${isTop ? 'font-semibold text-zinc-100' : 'text-zinc-300'}">${escapeHtml(catKey)}</span>
+                    ${isTop ? '<span class="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">TOP</span>' : ''}
+                  </div>
+                  <span class="font-mono ${isTop ? 'font-semibold text-zinc-100' : 'text-zinc-400'}">${pct.toFixed(1)}%</span>
+                </div>
+                <div class="relative h-2.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
+                  <div
+                    class="prob-bar-fill h-full rounded-full ${barColor}"
+                    data-target-width="${pct.toFixed(2)}"
+                    style="width: 0%"
+                  ></div>
+                  ${
+                    isTop && reqThresholdPct !== null
+                      ? `<div class="pointer-events-none absolute inset-y-0 w-0.5 bg-zinc-200/75" style="left: ${reqThresholdPct.toFixed(1)}%" title="Required confidence (${reqThresholdPct.toFixed(0)}%)"></div>`
+                      : ''
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        // Trigger animated bar widths on next frame
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            probsContainer.querySelectorAll('.prob-bar-fill').forEach((bar) => {
+              bar.style.width = `${bar.dataset.targetWidth}%`;
+            });
+          });
+        });
+      }
+
+      async function enqueueToLiveQueue() {
+        const text = document.getElementById('sim-text').value.trim();
+        if (!text) {
+          showToast('Enter a message before enqueuing.', 'warning');
+          return;
+        }
+
+        const btn = document.getElementById('btn-enqueue-live');
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/ingest', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ text }),
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            showToast(formatFastApiError(body, `Enqueue failed (HTTP ${res.status})`), 'error');
+            return;
+          }
+          const jobId = body?.job_id || 'queued';
+          showToast(`Enqueued job ${jobId} (${body?.status || 'pending'}).`, 'success');
+          // Refresh review count shortly after worker may process it
+          setTimeout(() => loadReviews(false), 1500);
+        } catch (err) {
+          showToast(`Enqueue failed: ${err.message}`, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      // -------------------- Review Queue --------------------
+      function updateReviewBadges(count) {
+        state.reviewsCount = count;
+        const navBadge = document.getElementById('nav-review-badge');
+        navBadge.textContent = String(count);
+        if (count > 0) {
+          navBadge.className =
+            'ml-0.5 inline-flex min-w-[20px] items-center justify-center rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/30';
+        } else {
+          navBadge.className =
+            'ml-0.5 inline-flex min-w-[20px] items-center justify-center rounded-full bg-zinc-800 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-400';
+        }
+        document.getElementById('reviews-count-pill').textContent = `${count} pending`;
+      }
+
+      async function loadReviews(showFeedback = false) {
+        if (state.loadingReviews) return;
+        state.loadingReviews = true;
+        const icon = document.getElementById('refresh-reviews-icon');
+        icon.classList.add('animate-spin');
+
+        try {
+          const res = await fetch('/api/reviews', { headers: { Accept: 'application/json' } });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const items = Array.isArray(data.items) ? data.items : [];
+          const count = typeof data.count === 'number' ? data.count : items.length;
+          state.reviews = items;
+          updateReviewBadges(count);
+          renderReviewsList();
+          if (showFeedback) {
+            showToast(`Review queue refreshed (${count} pending).`, 'info');
+          }
+        } catch (err) {
+          if (showFeedback) {
+            showToast(`Failed to load review queue: ${err.message}`, 'error');
+          }
+        } finally {
+          state.loadingReviews = false;
+          icon.classList.remove('animate-spin');
+        }
+      }
+
+      function renderReviewsList() {
+        const container = document.getElementById('reviews-list');
+        const items = state.reviews;
+
+        if (!items || items.length === 0) {
+          container.innerHTML = `
+            <div class="flex flex-col items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-16 text-center">
+              <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              </div>
+              <h3 class="text-sm font-semibold text-zinc-200">Review queue is clear</h3>
+              <p class="mt-1 max-w-sm text-xs text-zinc-500">All incoming messages met confidence gating thresholds or have already been labeled by a reviewer.</p>
+              <button
+                type="button"
+                id="btn-empty-goto-sim"
+                class="mt-4 rounded-lg border border-zinc-700 bg-zinc-800/80 px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800"
+              >
+                Open Test &amp; Simulator
+              </button>
+            </div>
+          `;
+          const gotoBtn = document.getElementById('btn-empty-goto-sim');
+          if (gotoBtn) gotoBtn.addEventListener('click', () => switchTab('simulator'));
+          return;
+        }
+
+        const configCategories = (state.config?.categories || []).map((c) => c.key).filter(Boolean);
+
+        container.innerHTML = items
+          .map((item) => {
+            const probs = Object.entries(item.probabilities || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
+            // Combine config categories with any predicted keys so reviewer always has choices
+            const labelChoices = configCategories.length > 0
+              ? configCategories
+              : probs.map(([k]) => k);
+
+            const probsHtml = probs.length > 0
+              ? probs
+                  .map(([k, v], idx) => {
+                    const pct = Math.max(0, Math.min(100, Number(v) * 100));
+                    return `
+                      <div class="flex items-center gap-2.5 text-[11px]">
+                        <span class="w-28 shrink-0 truncate font-mono ${idx === 0 ? 'font-semibold text-zinc-200' : 'text-zinc-400'}" title="${escapeHtml(k)}">${escapeHtml(k)}</span>
+                        <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
+                          <div class="h-full rounded-full ${idx === 0 ? 'bg-amber-400' : 'bg-indigo-500/60'}" style="width: ${pct.toFixed(1)}%"></div>
+                        </div>
+                        <span class="w-11 shrink-0 text-right font-mono text-zinc-400">${pct.toFixed(1)}%</span>
+                      </div>
+                    `;
+                  })
+                  .join('')
+              : '<p class="text-xs text-zinc-500">No probability breakdown available.</p>';
+
+            const buttonsHtml = labelChoices.length > 0
+              ? labelChoices
+                  .map((catKey) => {
+                    const isPredicted = catKey === item.category;
+                    return `
+                      <button
+                        type="button"
+                        data-review-id="${escapeHtml(item.id)}"
+                        data-label="${escapeHtml(catKey)}"
+                        class="review-label-btn inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-medium transition ${
+                          isPredicted
+                            ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/30'
+                            : 'border-zinc-700/80 bg-zinc-800/70 text-zinc-300 hover:border-zinc-600 hover:bg-zinc-800 hover:text-zinc-100'
+                        }"
+                      >
+                        <span>${escapeHtml(catKey)}</span>
+                        ${isPredicted ? '<span class="rounded bg-indigo-500/30 px-1 py-0.5 text-[9px] uppercase text-indigo-200">pred</span>' : ''}
+                      </button>
+                    `;
+                  })
+                  .join('')
+              : '<span class="text-xs text-zinc-500">Add categories in Config Editor to label items.</span>';
+
+            return `
+              <article class="review-card rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-5 transition hover:border-zinc-700/80" data-review-card="${escapeHtml(item.id)}">
+                <!-- Header metadata -->
+                <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">needs_review</span>
+                    ${
+                      item.is_urgent === true
+                        ? '<span class="rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-300">URGENT</span>'
+                        : ''
+                    }
+                    <span class="font-mono text-xs text-zinc-400">ID: <span class="text-zinc-300">${escapeHtml(item.id)}</span></span>
+                  </div>
+                  <span class="font-mono text-[11px] text-zinc-500">${escapeHtml(fmtTimestamp(item.created_at))}</span>
+                </div>
+
+                <!-- Ticket Text -->
+                <div class="mb-4 rounded-lg border border-zinc-800 bg-zinc-950/80 p-3.5 text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap">${escapeHtml(item.text)}</div>
+
+                <!-- Model Prediction + Reason + Probabilities -->
+                <div class="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+                  <div class="space-y-2 lg:col-span-5">
+                    <div class="flex flex-wrap items-center gap-3 text-xs">
+                      <span class="text-zinc-500">Top: <strong class="font-mono text-zinc-200">${escapeHtml(item.category || '—')}</strong></span>
+                      <span class="text-zinc-500">Conf: <strong class="font-mono text-amber-300">${fmtPct(item.confidence)}</strong></span>
+                      <span class="text-zinc-500">Margin: <strong class="font-mono text-zinc-300">${fmtPct(item.margin)}</strong></span>
+                    </div>
+                    <p class="text-xs leading-relaxed text-zinc-400">
+                      <span class="font-medium text-zinc-500">Reason:</span> ${escapeHtml(item.reason || 'Below gating threshold.')}
+                    </p>
+                  </div>
+
+                  <div class="space-y-1.5 lg:col-span-7">
+                    ${probsHtml}
+                  </div>
+                </div>
+
+                <!-- One-Click Ground-Truth Labeling -->
+                <div class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-3.5">
+                  <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Assign True Label</span>
+                  <div class="flex flex-wrap items-center gap-2">
+                    ${buttonsHtml}
+                  </div>
+                </div>
+              </article>
+            `;
+          })
+          .join('');
+      }
+
+      async function labelReviewItem(reviewId, label, cardEl) {
+        const buttons = cardEl ? cardEl.querySelectorAll('.review-label-btn') : [];
+        buttons.forEach((b) => (b.disabled = true));
+
+        try {
+          const res = await fetch(`/api/reviews/${encodeURIComponent(reviewId)}/label`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ label }),
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            showToast(formatFastApiError(body, `Labeling failed (HTTP ${res.status})`), 'error');
+            buttons.forEach((b) => (b.disabled = false));
+            return;
+          }
+
+          state.reviews = state.reviews.filter((item) => String(item.id) !== String(reviewId));
+          updateReviewBadges(Math.max(0, state.reviewsCount - 1));
+
+          if (cardEl) {
+            cardEl.style.transition = 'opacity 180ms ease, transform 180ms ease';
+            cardEl.style.opacity = '0';
+            cardEl.style.transform = 'translateY(-4px)';
+            setTimeout(() => {
+              renderReviewsList();
+            }, 190);
+          } else {
+            renderReviewsList();
+          }
+
+          showToast(`Labeled item ${reviewId} as "${label}".`, 'success');
+        } catch (err) {
+          showToast(`Failed to submit label: ${err.message}`, 'error');
+          buttons.forEach((b) => (b.disabled = false));
+        }
+      }
+
+      // -------------------- Event Wiring --------------------
+      function bindEvents() {
+        // Tabs
+        document.querySelectorAll('.tab-btn').forEach((btn) => {
+          btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+        });
+
+        // Config Save / Reload
+        document.getElementById('btn-save-config').addEventListener('click', saveConfig);
+        document.getElementById('btn-reload-config').addEventListener('click', () => loadConfig(true));
+        document.getElementById('btn-close-config-error').addEventListener('click', () => {
+          document.getElementById('config-error-banner').classList.add('hidden');
+        });
+
+        // API key show/hide
+        document.getElementById('btn-toggle-api-key').addEventListener('click', (e) => {
+          const input = document.getElementById('cfg-kev-api-key');
+          const showing = input.type === 'text';
+          input.type = showing ? 'password' : 'text';
+          e.currentTarget.textContent = showing ? 'Show' : 'Hide';
+        });
+
+        // Sliders live readouts
+        document.getElementById('cfg-gating-min-conf').addEventListener('input', (e) => {
+          const val = parseFloat(e.target.value);
+          document.getElementById('readout-min-conf').textContent = fmtNum(val);
+          if (state.config) {
+            state.config.gating.min_confidence = val;
+            // Update inherit placeholders on category override inputs
+            document.querySelectorAll('input[data-field="min_confidence"]').forEach((inp) => {
+              inp.placeholder = `Inherit (${fmtNum(val)})`;
+            });
+          }
+          setDirty(true);
+        });
+
+        document.getElementById('cfg-gating-min-margin').addEventListener('input', (e) => {
+          const val = parseFloat(e.target.value);
+          document.getElementById('readout-min-margin').textContent = fmtNum(val);
+          if (state.config) state.config.gating.min_margin = val;
+          setDirty(true);
+        });
+
+        document.getElementById('cfg-urgency-threshold').addEventListener('input', (e) => {
+          const val = parseFloat(e.target.value);
+          document.getElementById('readout-urgency-threshold').textContent = fmtNum(val);
+          if (state.config) state.config.urgency.threshold = val;
+          setDirty(true);
+        });
+
+        document.getElementById('cfg-urgency-enabled').addEventListener('change', () => {
+          updateUrgencyEnabledUI();
+          setDirty(true);
+        });
+
+        // Mark dirty on other static config inputs
+        [
+          'cfg-kev-base-url',
+          'cfg-kev-api-key',
+          'cfg-kev-timeout',
+          'cfg-gating-fallback',
+          'cfg-instructions',
+          'cfg-urgency-instructions',
+          'cfg-worker-batch-size',
+          'cfg-worker-poll-interval',
+          'cfg-worker-max-concurrency',
+        ].forEach((id) => {
+          document.getElementById(id).addEventListener('input', () => setDirty(true));
+        });
+
+        // Add Category
+        document.getElementById('btn-add-category').addEventListener('click', () => {
+          if (!state.config) state.config = ensureConfigShape({});
+          state.config.categories.push({
+            key: '',
+            description: '',
+            action: '',
+            min_confidence: null,
+          });
+          renderCategoriesList();
+          setDirty(true);
+          // Focus newly added key input
+          const inputs = document.querySelectorAll('#categories-list input[data-field="key"]');
+          if (inputs.length > 0) inputs[inputs.length - 1].focus();
+        });
+
+        // Category List Delegation (inputs + reorder + delete)
+        const catList = document.getElementById('categories-list');
+        catList.addEventListener('input', (e) => {
+          const input = e.target.closest('.cat-input');
+          if (!input || !state.config) return;
+          const idx = Number(input.dataset.index);
+          const field = input.dataset.field;
+          const cat = state.config.categories[idx];
+          if (!cat) return;
+
+          if (field === 'min_confidence') {
+            const trimmed = input.value.trim();
+            cat.min_confidence = trimmed === '' ? null : parseFloat(trimmed);
+          } else {
+            cat[field] = input.value;
+          }
+          setDirty(true);
+        });
+
+        catList.addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-action]');
+          if (!btn || !state.config) return;
+          const idx = Number(btn.dataset.index);
+          const action = btn.dataset.action;
+          const cats = state.config.categories;
+
+          if (action === 'move-up' && idx > 0) {
+            [cats[idx - 1], cats[idx]] = [cats[idx], cats[idx - 1]];
+            renderCategoriesList();
+            setDirty(true);
+          } else if (action === 'move-down' && idx < cats.length - 1) {
+            [cats[idx + 1], cats[idx]] = [cats[idx], cats[idx + 1]];
+            renderCategoriesList();
+            setDirty(true);
+          } else if (action === 'delete') {
+            cats.splice(idx, 1);
+            renderCategoriesList();
+            setDirty(true);
+          }
+        });
+
+        // Simulator events
+        document.querySelectorAll('.sample-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const sampleKey = btn.dataset.sample;
+            const textarea = document.getElementById('sim-text');
+            textarea.value = SAMPLE_TICKETS[sampleKey] || '';
+            document.getElementById('sim-char-count').textContent = `${textarea.value.length} chars`;
+            textarea.focus();
+          });
+        });
+
+        document.getElementById('sim-text').addEventListener('input', (e) => {
+          document.getElementById('sim-char-count').textContent = `${e.target.value.length} chars`;
+        });
+
+        document.getElementById('sim-text').addEventListener('keydown', (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            runSimulation();
+          }
+        });
+
+        document.getElementById('btn-mode-live').addEventListener('click', () => setSimMode(false));
+        document.getElementById('btn-mode-mock').addEventListener('click', () => setSimMode(true));
+        document.getElementById('btn-run-sim').addEventListener('click', runSimulation);
+        document.getElementById('btn-enqueue-live').addEventListener('click', enqueueToLiveQueue);
+
+        document.getElementById('btn-switch-to-mock').addEventListener('click', () => {
+          setSimMode(true);
+          runSimulation();
+        });
+
+        // Review Queue events
+        document.getElementById('btn-refresh-reviews').addEventListener('click', () => loadReviews(true));
+
+        document.getElementById('reviews-list').addEventListener('click', (e) => {
+          const btn = e.target.closest('.review-label-btn');
+          if (!btn) return;
+          const reviewId = btn.dataset.reviewId;
+          const label = btn.dataset.label;
+          const cardEl = btn.closest('.review-card');
+          labelReviewItem(reviewId, label, cardEl);
+        });
+      }
+
+      // -------------------- Init --------------------
+      function init() {
+        bindEvents();
+        switchTab('config');
+        setSimMode(false);
+        loadConfig(false);
+        loadReviews(false);
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+      } else {
+        init();
+      }
+    })();
+  </script>
+</body>
+</html>
